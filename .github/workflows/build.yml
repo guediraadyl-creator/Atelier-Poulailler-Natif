@@ -1,0 +1,68 @@
+name: Construire appli Android
+
+on:
+  push:
+    paths:
+      - "projet.zip"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Recuperer les fichiers
+        uses: actions/checkout@v4
+
+      - name: Installer Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Installer Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Preparer le projet
+        run: |
+          unzip -q projet.zip -d projet_src
+          flutter create --project-name atelier_poulailler --org fr.atelierpoulailler --platforms=android build_app
+          cp -r projet_src/lib build_app/
+          cp -r projet_src/test build_app/
+          cp projet_src/pubspec.yaml build_app/pubspec.yaml
+          rm -f build_app/test/widget_test.dart
+          sed -i 's/android:label="[^"]*"/android:label="Atelier poulailler"/' build_app/android/app/src/main/AndroidManifest.xml
+          mkdir -p ~/.android
+          cp projet_src/signature/debug.keystore ~/.android/debug.keystore
+
+      - name: Telecharger les dependances
+        working-directory: build_app
+        run: flutter pub get
+
+      - name: Analyser le code
+        working-directory: build_app
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Lancer les tests
+        id: tests
+        continue-on-error: true
+        working-directory: build_app
+        run: flutter test
+
+      - name: Construire APK
+        working-directory: build_app
+        run: flutter build apk --release
+
+      - name: Publier APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build_app/build/app/outputs/flutter-apk/app-release.apk atelier-poulailler.apk
+          gh release create "apk-${{ github.run_number }}" atelier-poulailler.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Atelier poulailler version ${{ github.run_number }}" --notes "Tests automatiques : ${{ steps.tests.outcome }}"
